@@ -1,0 +1,103 @@
+#include <Arduino.h>
+#include <BluetoothSerial.h>
+#include <ArduinoOTA.h>
+#include <WiFi.h>
+const int IR_SENSOR = 2;
+const int MIST_PIN = 3;
+const int LED_PIN = 8;
+const int BATTERY_PIN = 0;
+int blinkCount = 0;
+int blinkRate = 0;
+bool lastIRState = HIGH;
+unsigned long monitorStart = 0;
+const int monitorWindow = 30000;
+BluetoothSerial SerialBT;
+const char* ssid = "YOUR_SSID";
+const char* password = "YOUR_PASSWORD";
+void setup()
+{
+Serial.begin(115200);
+SerialBT.begin("EyeHumidifier");
+pinMode(IR_SENSOR, INPUT);
+pinMode(MIST_PIN, OUTPUT);
+pinMode(LED_PIN, OUTPUT);
+digitalWrite(MIST_PIN, LOW);
+WiFi.begin(ssid, password);
+while (WiFi.status() != WL_CONNECTED) {
+delay(500);
+}
+ArduinoOTA.onStart([]() {
+Serial.println("OTA Start");
+});
+ArduinoOTA.onEnd([]() {
+Serial.println("Update Complete");
+});
+ArduinoOTA.onProgress([](unsigned int p, unsigned int t) {
+Serial.printf("Progress: %u%%\\n", (p / (t / 100)));
+});
+ArduinoOTA.onError([](ota_error_t e) {
+Serial.printf("Error[%u]\\n", e);
+});
+ArduinoOTA.begin();
+Serial.println("OTA Ready");
+monitorStart = millis();
+}
+void loop()
+{
+ArduinoOTA.handle();
+detectBlink();
+if (millis() - monitorStart >= monitorWindow) {
+processMonitoring();
+blinkCount = 0;
+monitorStart = millis();
+}
+}
+void detectBlink()
+{
+
+int irState = digitalRead(IR_SENSOR);
+if (irState == LOW && lastIRState == HIGH) {
+blinkCount++;
+}
+lastIRState = irState;
+digitalWrite(LED_PIN, irState == LOW);
+}
+void processMonitoring()
+{
+blinkRate = blinkCount * 2;
+float voltage = readBatteryVoltage();
+int battery = batteryPercentage(voltage);
+Serial.println("----- Monitoring Data -----");
+Serial.print("BlinkRate:");
+Serial.println(blinkRate);
+Serial.print("Battery:");
+Serial.println(battery);
+Serial.println(" ");
+sendBluetoothData(blinkRate, battery);
+if (blinkRate < 10) {
+activateMist();
+}
+}
+void activateMist()
+{
+Serial.println("Mist Activated");
+digitalWrite(MIST_PIN, HIGH);
+delay(4000);
+digitalWrite(MIST_PIN, LOW);
+}
+float readBatteryVoltage()
+{
+int raw = analogRead(BATTERY_PIN);
+float vADC = raw * (3.3f / 4095.0f);
+return vADC * 2.0f;
+}
+int batteryPercentage(float voltage)
+{
+int pct = map((int)(voltage * 100), 300, 420, 0, 100);
+return constrain(pct, 0, 100);
+}
+void sendBluetoothData(int bpm, int batt)
+{
+String data = String(bpm) + "," + String(batt);
+SerialBT.println(data);
+}
